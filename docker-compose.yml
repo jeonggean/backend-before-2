@@ -1,0 +1,97 @@
+# docker-compose.yml
+# BEFORE: Single instance tanpa NGINX, tanpa Redis, tanpa PgBouncer
+# Hanya: Node.js + PostgreSQL + MinIO
+
+version: '3.8'
+
+services:
+  # ============================================================
+  # Node.js App - Single Instance
+  # ⚠️ BEFORE: Hanya 1 instance, tidak bisa horizontal scale
+  # ⚠️ BEFORE: Exposed langsung ke port 3000, tanpa NGINX di depan
+  # ============================================================
+  app:
+    build: .
+    container_name: before_app
+    ports:
+      - "3000:3000"   # Langsung expose ke port 3000 (tanpa NGINX)
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=reportdb
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres123
+      - DB_MAX_CONNECTIONS=10
+      - MINIO_ENDPOINT=minio
+      - MINIO_PORT=9000
+      - MINIO_USE_SSL=false
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin123
+      - MINIO_BUCKET=reports
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ============================================================
+  # PostgreSQL - Direct connection (NO PgBouncer)
+  # ⚠️ BEFORE: Semua koneksi langsung ke PostgreSQL
+  # ============================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: before_postgres
+    environment:
+      POSTGRES_DB: reportdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      # Konfigurasi minimal, tidak ada tuning
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ============================================================
+  # MinIO - Object Storage (sama seperti AFTER)
+  # ============================================================
+  minio:
+    image: minio/minio:latest
+    container_name: before_minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ============================================================
+  # ⚠️ TIDAK ADA:
+  #   - NGINX (akses langsung ke Node.js port 3000)
+  #   - Redis (tidak ada caching)
+  #   - PgBouncer (tidak ada connection pooling)
+  #   - Multiple app instances (tidak ada horizontal scaling)
+  # ============================================================
+
+volumes:
+  postgres_data:
+  minio_data:
